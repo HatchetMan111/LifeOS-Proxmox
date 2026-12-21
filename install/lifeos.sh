@@ -395,7 +395,7 @@ ensure_ct_running() {
   pct start "$id" >/dev/null 2>&1 || true
   local i
   for i in $(seq 1 30); do
-    if pct status "$id" 2>/dev/null | grep -q running; then
+    if pct status "$id" 2>/dev/null | grep running >/dev/null; then
       return 0
     fi
     sleep 1
@@ -469,7 +469,7 @@ verify_ct_dns() {
 # ── Storage: Thin-Pools zuerst, aber nur mit Reserve ────────────────────────
 select_storage() {
   if [[ -n "$CT_STORAGE" ]]; then
-    if ! pvesm status --content rootdir 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$CT_STORAGE"; then
+    if ! pvesm status --content rootdir 2>/dev/null | awk 'NR>1 {print $1}' | grep -x "$CT_STORAGE" >/dev/null; then
       die "Storage '$CT_STORAGE' existiert nicht oder unterstützt kein rootdir."
     fi
     warn "Storage '${CT_STORAGE}' explizit vorgegeben – Platz/Reserve selbst geprüft?"
@@ -809,7 +809,7 @@ if ! php -r 'exit(version_compare(PHP_VERSION, "8.3.0", ">=") ? 0 : 1);'; then
   die "PHP >= 8.3 erforderlich (Laravel 13), gefunden: $(php -r 'echo PHP_VERSION;' 2>/dev/null || echo unbekannt). Debian-13-Template verwenden."
 fi
 for ext in pdo_mysql mbstring curl fileinfo xml; do
-  php -m | grep -qix "$ext" || die "PHP-Erweiterung fehlt: $ext"
+  php -m | grep -ix "$ext" >/dev/null || die "PHP-Erweiterung fehlt: $ext"
 done
 
 log "Zeitzone und Hostname einrichten ..."
