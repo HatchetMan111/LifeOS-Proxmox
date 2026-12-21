@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -u
+STATE="${HARNESS_STATE:?HARNESS_STATE fehlt}"
+mkdir -p "$STATE"
+echo "qm $*" >> "$STATE/qm.log"
+case "${1:-}" in
+  list)
+    echo "      VMID NAME                 STATUS     MEM(MB)    BOOTDISK(GB) PID"
+    if [[ -f "$STATE/qm_list" ]]; then cat "$STATE/qm_list"; fi ;;
+  status)
+    if [[ -f "$STATE/qm_used" ]] && grep -qx "${2:-}" "$STATE/qm_used"; then exit 0; fi
+    exit 1 ;;
+esac
+exit 0

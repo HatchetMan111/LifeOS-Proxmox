@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -u
+STATE="${HARNESS_STATE:-}"
+n=0
+if [[ -n "$STATE" && -f "$STATE/openssl_count" ]]; then n=$(cat "$STATE/openssl_count"); fi
+n=$((n + 1))
+if [[ -n "$STATE" ]]; then echo "$n" > "$STATE/openssl_count" 2>/dev/null || true; fi
+printf 'HarnessPassAbcdefghijklmnopqrstuvwxyz0123456789%02d\n' "$n"
+exit 0

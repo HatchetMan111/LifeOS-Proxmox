@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# Mock für `pct` – steuert den Installationsfluss über State-Dateien.
+set -u
+STATE="${HARNESS_STATE:?HARNESS_STATE fehlt}"
+mkdir -p "$STATE"
+LOG="$STATE/pct.log"
+touch "$LOG"
+cmd="${1:-}"; shift || true
+echo "pct $cmd $*" >> "$LOG"
+
+ct_name() { [[ -f "$STATE/ct_list" ]] && awk -v id="$1" '$1==id {print $NF; exit}' "$STATE/ct_list"; }
+ct_exists() { [[ -n "$(ct_name "$1")" ]]; }
+ct_running() { [[ -f "$STATE/ct_list" ]] && awk -v id="$1" '$1==id && $2=="running" {found=1} END{exit !found}' "$STATE/ct_list"; }
+ct_set_status() {
+  local id="$1" st="$2"
+  if [[ -f "$STATE/ct_list" ]]; then
+    awk -v id="$id" -v st="$st" '$1==id {$2=st} {print}' "$STATE/ct_list" > "$STATE/ct_list.tmp" && mv "$STATE/ct_list.tmp" "$STATE/ct_list"
+  fi
+}
+get_ev() {
+  local key="$1" a
+  for a in "${EXEC_ARGS[@]}"; do
+    case "$a" in "$key="*) printf '%s' "${a#*=}"; return 0 ;; esac
+  done
+  return 1
+}
+
+case "$cmd" in
+  list)
+    echo "VMID       Status     Lock         Name"
+    if [[ -f "$STATE/ct_list" ]]; then cat "$STATE/ct_list"; fi
+    exit 0 ;;
+  create)
+    id="$1"; shift
+    template="${1:-}"
+    hostname="" desc="" unpriv="" features="" onboot="" rootfs="" net0="" password="" cores="" memory="" swap="" start=""
+    prev=""
+    for a in "$@"; do
+      case "$prev" in
+        --hostname) hostname="$a" ;;
+        --description) desc="$a" ;;
+        --unprivileged) unpriv="$a" ;;
+        --features) features="$a" ;;
+        --onboot) onboot="$a" ;;
+        --rootfs) rootfs="$a" ;;
+        --net0) net0="$a" ;;
+        --password) password="$a" ;;
+        --cores) cores="$a" ;;
+        --memory) memory="$a" ;;
+        --swap) swap="$a" ;;
+        --start) start="$a" ;;
+      esac
+      prev="$a"
+    done
+    if [[ -f "$STATE/fail_create" ]]; then echo "mock create failure" >&2; exit 1; fi
+    touch "$STATE/ct_list"
+    if ! ct_exists "$id"; then echo "$id running ${hostname:-lifeos}" >> "$STATE/ct_list"; fi
+    cat > "$STATE/ct_create_args" <<ARGS
+id=${id}
+template=${template}
+hostname=${hostname}
+unprivileged=${unpriv}
+features=${features}
+onboot=${onboot}
+rootfs=${rootfs}
+net0=${net0}
+password=${password}
+cores=${cores}
+memory=${memory}
+swap=${swap}
+start=${start}
+description=${desc}
+ARGS
+    touch "$STATE/ct_created"
+    exit 0 ;;
+  status)
+    id="${1:-}"
+    if ct_exists "$id"; then
+      if ct_running "$id"; then echo "status: running"; else echo "status: stopped"; fi
+      exit 0
+    fi
+    echo "Configuration file 'nodes/pve/lxc/${id}.conf' does not exist" >&2
+    exit 2 ;;
+  start)
+    id="${1:-}"
+    if ct_exists "$id"; then ct_set_status "$id" running; echo "mock start"; exit 0; fi
+    exit 2 ;;
+  stop)
+    id="${1:-}"; if ct_exists "$id"; then ct_set_status "$id" stopped; fi; exit 0 ;;
+  destroy)
+    id="${1:-}"
+    if [[ -f "$STATE/ct_list" ]]; then
+      grep -v "^${id} " "$STATE/ct_list" > "$STATE/ct_list.tmp" || true
+      mv "$STATE/ct_list.tmp" "$STATE/ct_list"
+    fi
+    touch "$STATE/ct_destroyed"
+    echo "destroyed $id" >> "$STATE/ct_destroyed_log"
+    exit 0 ;;
+  config)
+    id="${1:-}"
+    if ct_exists "$id"; then
+      echo "hostname: $(ct_name "$id")"
+      echo "unprivileged: 1"
+      echo "onboot: 1"
+      st=""
+      if [[ -f "$STATE/ct_create_args" ]]; then
+        st=$(sed -n 's/^rootfs=\([^:]*\):.*/\1/p' "$STATE/ct_create_args" | head -n1)
+      fi
+      echo "rootfs: ${st:-local-lvm}:vm-${id}-disk-0,size=8G"
+      exit 0
+    fi
+    exit 2 ;;
+  push)
+    src="${2:-}"; dst="${3:-}"
+    echo "push $src -> $dst" >> "$STATE/push.log"
+    if [[ "$dst" == *lifeos-setup-inner.sh* && -n "$src" && -f "$src" ]]; then cp "$src" "$STATE/pushed_inner.sh"; fi
+    if [[ "$dst" == *lifeos-release.zip* && -n "$src" && -f "$src" ]]; then cp "$src" "$STATE/pushed_zip"; fi
+    exit 0 ;;
+  exec)
+    shift || true
+    EXEC_ARGS=("$@")
+    args="$*"
+    echo "EXEC $args" >> "$STATE/pct_exec.log"
+    case "$args" in
+      *"hostname -I"*)
+        if [[ -f "$STATE/ct_ip" ]]; then cat "$STATE/ct_ip"; else echo "${HARNESS_CT_IP:-10.0.0.77}"; fi
+        exit 0 ;;
+      *"getent hosts"*)
+        if [[ "$(cat "$STATE/dnsfail" 2>/dev/null || echo 0)" == "1" && ! -f "$STATE/dnsfix" ]]; then exit 2; fi
+        exit 0 ;;
+      *"resolv.conf"*)
+        if [[ "$args" == *nameserver* ]]; then touch "$STATE/dnsfix"; fi
+        exit 0 ;;
+      *"dhclient-enter-hooks"*)
+        touch "$STATE/dnsfix"; exit 0 ;;
+      *"systemctl is-active --quiet"*)
+        fail="${HARNESS_FAIL_SERVICE:-}"
+        if [[ -f "$STATE/fail_service" ]]; then fail=$(cat "$STATE/fail_service"); fi
+        if [[ -n "$fail" ]]; then
+          for a in "${EXEC_ARGS[@]}"; do [[ "$a" == "$fail" ]] && exit 3; done
+        fi
+        exit 0 ;;
+      *"sed -n"*"install.env"*)
+        key=$(printf '%s\n' "$args" | grep -oE 'STORED_[A-Z_]+' | head -n1)
+        if [[ -n "$key" && -f "$STATE/install_env" ]]; then
+          sed -n "s/^${key}='\(.*\)'/\1/p" "$STATE/install_env" | head -n1
+        fi
+        exit 0 ;;
+      *"lifeos-setup-inner.sh"*)
+        touch "$STATE/inner-run"
+        : > "$STATE/inner_env.log"
+        for a in "${EXEC_ARGS[@]}"; do
+          case "$a" in LIFEOS_*) echo "$a" >> "$STATE/inner_env.log" ;; esac
+        done
+        if [[ -f "$STATE/fail_inner" ]]; then
+          echo ">>> mock inner failure" >&2
+          exit 1
+        fi
+        mode=$(get_ev LIFEOS_MODE || true)
+        if [[ "$mode" == "update" ]]; then
+          touch "$STATE/inner-run-update"
+          if [[ -f "$STATE/install_env" ]]; then
+            ver=$(get_ev LIFEOS_VERSION || true)
+            sed -i "s/^STORED_VERSION=.*/STORED_VERSION='${ver}'/" "$STATE/install_env"
+          fi
+          exit 0
+        fi
+        cat > "$STATE/install_env" <<ENV
+STORED_PORT='$(get_ev LIFEOS_PORT || true)'
+STORED_USER='$(get_ev LIFEOS_ADMIN_USER || true)'
+STORED_PASSWORD='$(get_ev LIFEOS_ADMIN_PASSWORD || true)'
+STORED_DB_NAME='$(get_ev LIFEOS_DB_NAME || true)'
+STORED_DB_USER='$(get_ev LIFEOS_DB_USER || true)'
+STORED_DB_PASSWORD='$(get_ev LIFEOS_DB_PASSWORD || true)'
+STORED_API_TOKEN='$(get_ev LIFEOS_API_TOKEN || true)'
+STORED_TIMEZONE='$(get_ev LIFEOS_TIMEZONE || true)'
+STORED_VERSION='$(get_ev LIFEOS_VERSION || true)'
+ENV
+        exit 0 ;;
+      *"systemctl status"*|*"journalctl"*|*"tail"*|*"find /opt/lifeos"*)
+        echo "(mock-diagnose)"
+        exit 0 ;;
+      *)
+        exit 0 ;;
+    esac
+    exit 0 ;;
+esac
+exit 0

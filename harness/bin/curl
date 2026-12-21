@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Mock für curl – bedient GitHub-Release-API/-Download und LifeOS-HTTP-Checks.
+set -u
+STATE="${HARNESS_STATE:?HARNESS_STATE fehlt}"
+mkdir -p "$STATE"
+echo "curl $*" >> "$STATE/curl.log"
+url=""; out=""; fmt=""; prev=""
+for a in "$@"; do
+  case "$prev" in
+    -o) out="$a" ;;
+    -w) fmt="$a" ;;
+  esac
+  case "$a" in http://*|https://*) url="$a" ;; esac
+  prev="$a"
+done
+
+respond() { # body code
+  local body="$1" code="$2"
+  if [[ -n "$out" ]]; then
+    if [[ "$out" != "/dev/null" ]]; then printf '%s' "$body" > "$out"; fi
+    if [[ -n "$fmt" ]]; then printf '%s' "${fmt//\%\{http_code\}/$code}"; fi
+  elif [[ -n "$fmt" ]]; then
+    printf '%s%s' "$body" "${fmt//\%\{http_code\}/$code}"
+  else
+    printf '%s' "$body"
+  fi
+}
+
+if [[ "$url" == *"api.github.com/repos/edrisranjbar/lifeos/releases/latest"* ]]; then
+  if [[ -f "$STATE/fail_release_api" ]]; then exit 22; fi
+  ver="${HARNESS_VERSION:-v2.0.0}"
+  respond "{\"tag_name\": \"${ver}\"}" 200
+  exit 0
+fi
+
+if [[ "$url" == *"github.com/edrisranjbar/lifeos/releases/download/"* ]]; then
+  base="${url##*/}"
+  tag="${base#lifeos-}"
+  tag="${tag%.sha256}"
+  tag="${tag%.zip}"
+  body="MOCKZIP-${tag}"
+  if [[ "$base" == *.sha256 ]]; then
+    if [[ -f "$STATE/bad_sha" ]]; then
+      respond "$(printf '0%.0s' $(seq 1 64))  lifeos-${tag}.zip" 200
+    else
+      sha=$(printf '%s' "$body" | sha256sum | awk '{print $1}')
+      respond "${sha}  lifeos-${tag}.zip" 200
+    fi
+    exit 0
+  fi
+  if [[ -f "$STATE/fail_zip" ]]; then exit 22; fi
+  respond "$body" 200
+  exit 0
+fi
+
+if [[ "$url" == *"/login.php"* ]]; then
+  code=$(cat "$STATE/login_code" 2>/dev/null || echo 200)
+  if [[ "$code" == "200" ]]; then
+    body='<!doctype html><html><head><title>Sign in · Edi Life OS</title></head><body><main><h1>Welcome</h1><form method="post" action="/login.php"><input id="username" name="username"><input id="password" name="password" type="password"><button type="submit">Sign in</button></form></main></body></html>'
+  else
+    body='<html><body>Database setup or connection is not ready.</body></html>'
+  fi
+  respond "$body" "$code"
+  exit 0
+fi
+
+respond '<html><body>LifeOS</body></html>' 200
+exit 0
