@@ -110,7 +110,7 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://<CT-IP>:8080/login.php
 
 ## Tests
 
-- **Mock-Harness** (`bash harness/run.sh`): **234/234 Checks grün** – statische Prüfungen
+- **Mock-Harness** (`bash harness/run.sh`): **238/238 Checks grün** – statische Prüfungen
   (`bash -n`, `shellcheck`), Argument-Validierung, Storage-Reserve-Regel, Debian-13-Zwang,
   Release-Auflösung/SHA-256, Install-Happy-Path, Custom-Werte/Env-Variablen, CT-ID-Konflikte,
   Update/Status/Uninstall, DNS-Fallback, Fehlerketten.
@@ -120,7 +120,17 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://<CT-IP>:8080/login.php
 
 ## Live-Test-Nachweis
 
-_wird nach dem Test auf ProxSmartHome ergänzt._
+**Real auf Proxmox VE 9.1.1 getestet (2026-12-21, ProxSmartHome 10.120.1.11, Installer-Commit `276eb87`):**
+
+- Frischer Install über den veröffentlichten One-Liner (`raw.githubusercontent.com/HatchetMan111/LifeOS-Proxmox/main/install/lifeos.sh`, SHA-256 gegen lokale Datei geprüft) → **Exit 0**
+- CT **118** `lifeos` @ **10.120.1.216:8080** (DHCP), `unprivileged: 1`, `features: nesting=1,keyctl=1`, `onboot: 1`, Storage `local` (`6G`, Reserve-Regel: `local-lvm` hatte zu wenig Reserve)
+- Template `debian-13-standard_13.6-1_amd64.tar.zst` (PHP 8.4.29, MariaDB 11.8.9), LifeOS **v2.0.0** (Release-ZIP SHA-256 `195397633306…` verifiziert)
+- `systemctl is-active apache2 mariadb lifeos` = `active`; `GET /login.php` = **200** (Anmeldeseite); DB-Init `app_users: 1`
+- **Reboot-Test** (`pct reboot 118`): Services wieder `active`, IP unverändert, HTTP **200**
+- **Update-Test** (`--update --id 118` über denselben veröffentlichten One-Liner): **Exit 0**, `config.php`-SHA-256 vorher/nachher identisch (`34fa204b…`), `app_users` weiterhin `1`, Services + HTTP **200**
+- **Status-Test** (`--status --id 118`): Version v2.0.0, HTTP 200, alle drei Services `active`, Ressourcen korrekt (6 GB Disk, `local`)
+- **UI-Mobile-Check** (Playwright/Chromium, 320/360/375/390/414/430 px, Login + App nach echtem Login): 12/12 **OK** – kein horizontales Scrollen, `scrollWidth == innerWidth`, `scrollX == 0`, Login-Inputs 16 px; Anmeldung erfolgreich (`Edi Life OS · Overview`). Hinweis: Upstream-CSS setzt `overflow-x` nicht auf `clip` und `overscroll-behavior-x` nicht auf `none`; gemessen gibt es aber in keinem getesteten Breite einen Überlauf.
+- Live-Instanz: CT 118 bleibt als laufende Instanz stehen; Zugangsdaten im Container unter `/root/lifeos.credentials` (0600).
 
 ## Sicherheitshinweis
 
