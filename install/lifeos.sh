@@ -1209,10 +1209,10 @@ summary() {
   db_user=$(get_ct_env "$ct" STORED_DB_USER || true); db_user="${db_user:-${DB_USER:-lifeos}}"
   db_pass=$(get_ct_env "$ct" STORED_DB_PASSWORD || true); db_pass="${db_pass:-${DB_PASSWORD:-}}"
 
-  local storage_info="${CT_STORAGE:-}"
-  if [[ -z "$storage_info" ]]; then
-    storage_info=$(pct config "$ct" 2>/dev/null | awk -F': ' '/^rootfs/ {split($2, a, ":"); print a[1]; exit}' || true)
-  fi
+  local storage_info="${CT_STORAGE:-}" rootfs_line disk_info="$CT_DISK"
+  rootfs_line=$(pct config "$ct" 2>/dev/null | awk -F': ' '/^rootfs/ {print $2; exit}' || true)
+  [[ -n "$storage_info" ]] || storage_info="${rootfs_line%%:*}"
+  if [[ "$rootfs_line" =~ size=([0-9]+)G ]]; then disk_info="${BASH_REMATCH[1]}"; fi
 
   printf '\n'
   echo -e "${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
@@ -1221,7 +1221,7 @@ summary() {
   printf '  URL        : %shttp://%s:%s/%s\n' "${GREEN}" "$ip" "$port" "$NC"
   printf '  Hostname   : %s\n' "$CT_HOSTNAME"
   printf '  CTID       : %s\n' "$ct"
-  printf '  Ressourcen : %s vCPU, %s MB RAM, %s GB Disk' "$CT_CORES" "$CT_MEMORY" "$CT_DISK"
+  printf '  Ressourcen : %s vCPU, %s MB RAM, %s GB Disk' "$CT_CORES" "$CT_MEMORY" "$disk_info"
   [[ -n "$storage_info" ]] && printf ' (%s)' "$storage_info"
   printf '\n'
   printf '  Zeitzone   : %s\n' "$timezone"
